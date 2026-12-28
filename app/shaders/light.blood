@@ -1,0 +1,57 @@
+/// The last steps of every scene: the bright parts spill over (bloom), and the light is fitted to what a screen can show.
+namespace demo
+
+priv const BRIGHT: str = "
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@group(0) @binding(2) var soft: sampler;
+@fragment fn fragment(in: Cover) -> @location(0) vec4f {
+  let s = 1.0 / frame.size;
+  var c = vec3f(0.0);
+  for (var y = -1.5; y < 2.0; y += 1.0) { for (var x = -1.5; x < 2.0; x += 1.0) {
+    let one = textureSampleLevel(picture, soft, in.at + vec2f(x, y) * s, 0.0).rgb;
+    // A single very bright pixel must not count for all of them.
+    c += one / (1.0 + max(one.r, max(one.g, one.b)) * 0.25);
+  } }
+  c /= 16.0;
+  let most = max(c.r, max(c.g, c.b));
+  return vec4f(c * smoothstep(0.15, 1.1, most), 1.0);
+}
+"
+
+priv const BLUR: str = "
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@group(0) @binding(2) var soft: sampler;
+fn blurred(at: vec2f, way: vec2f) -> vec4f {
+  let s = way / vec2f(textureDimensions(picture)) * 1.6;
+  var c = textureSampleLevel(picture, soft, at, 0.0).rgb * 0.14;
+  var weight = 0.14;
+  for (var i = 1; i < 10; i++) {
+    let w = 0.14 * exp(-f32(i * i) / 32.0);
+    c += (textureSampleLevel(picture, soft, at + s * f32(i), 0.0).rgb + textureSampleLevel(picture, soft, at - s * f32(i), 0.0).rgb) * w;
+    weight += 2.0 * w;
+  }
+  return vec4f(c / weight, 1.0);
+}
+@fragment fn across(in: Cover) -> @location(0) vec4f { return blurred(in.at, vec2f(1.0, 0.0)); }
+@fragment fn down(in: Cover) -> @location(0) vec4f { return blurred(in.at, vec2f(0.0, 1.0)); }
+"
+
+priv const FINISH: str = "
+@group(0) @binding(1) var picture: texture_2d<f32>;
+@group(0) @binding(2) var soft: sampler;
+@group(0) @binding(3) var glow: texture_2d<f32>;
+@fragment fn fragment(in: Cover) -> @location(0) vec4f {
+  var c = textureSampleLevel(picture, soft, in.at, 0.0).rgb + textureSampleLevel(glow, soft, in.at, 0.0).rgb * 0.75;
+  let q = in.at - 0.5;
+  c *= 1.0 - dot(q, q) * 0.7;
+  c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+  c = pow(c, vec3f(1.0 / 2.2));
+  // A little noise hides the bands in dark parts.
+  let n = unit(u32(in.position.x) + u32(in.position.y) * 4096u);
+  return vec4f(c + (n - 0.5) / 255.0, 1.0);
+}
+"
+
+fn bright_shader() -> str { "$SHARED$COVER$BRIGHT" }
+fn blur_shader() -> str { "$COVER$BLUR" }
+fn finish_shader() -> str { "$SHARED$COVER$FINISH" }

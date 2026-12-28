@@ -1,0 +1,43 @@
+/// What every shader starts with.
+namespace demo
+
+/// As [[Frame]], in the same order.
+const SHARED: str = "
+struct Frame {
+  size: vec2f,      // of the picture, in pixels
+  mouse: vec2f,     // height goes from -1 to 1, and up is positive
+  time: f32,
+  dt: f32,
+  pressed: f32,
+  near: f32,        // 1 while the pointer is moving, then fades to 0
+  shape: u32,
+  count: u32,
+  seed: u32,
+  morph: f32,       // seconds since the shape changed
+}
+@group(0) @binding(0) var<uniform> frame: Frame;
+
+const PI = 3.14159265;
+
+fn aspect() -> f32 { return frame.size.x / frame.size.y; }
+
+fn hash(n: u32) -> u32 {
+  var x = n * 747796405u + 2891336453u;
+  x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+  return (x >> 22u) ^ x;
+}
+fn unit(n: u32) -> f32 { return f32(hash(n) >> 8u) / 16777216.0; }
+
+fn palette(t: f32) -> vec3f { return 0.5 + 0.5 * cos(6.28318 * (vec3f(0.0, 0.33, 0.62) + t)); }
+
+fn turn(p: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(c * p.x - s * p.y, s * p.x + c * p.y); }
+"
+
+/// One triangle that covers the picture. `at` is the place in it, from 0 to 1, with y down.
+const COVER: str = "
+struct Cover { @builtin(position) position: vec4f, @location(0) at: vec2f }
+@vertex fn cover(@builtin(vertex_index) i: u32) -> Cover {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  return Cover(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p);
+}
+"

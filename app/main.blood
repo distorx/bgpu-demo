@@ -1,0 +1,143 @@
+/// The two ways to start: `main` on the desktop and `in_page` in a browser.
+///
+/// - `bgpu-demo` opens a window.
+/// - `bgpu-demo particles|growth|metal FRAMES FILE.rgba` draws without a window and writes the last frame, 1280 x 720, 4 bytes a pixel.
+namespace demo
+
+/// What the page gives. There is no clock on wasm, so the time comes from it too.
+pub shareable extern service Page {
+    @target(os: "wasm") fn now() -> f64 = "demo_now"
+    @target(os: "wasm") fn tell(kind: u32, line: [u8]) = "demo_tell"
+}
+
+priv layer PageClock: std.sys.Clock needs { Page } {
+    fn now() -> u64 { (Page.now() * 1_000_000.0).to_u64() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+/// Draws in a canvas. Gives 0 when it was closed and 1 if something went wrong, which `demo_tell` has said.
+pub fn in_page(width: u32, height: u32) -> u32 needs { Draw, bgpu_window.System, Page } {
+    provide { std.sys.Env.Empty, PageClock } {
+        try {
+            in_window(width, height, { name => Page.tell(0, std.bytes.of_str(name)) })?
+            0
+        } catch {
+            bgpu.Error { message, .. } => page_failed(message)
+            bgpu_window.Error { message } => page_failed(message)
+        }
+    }
+}
+priv fn page_failed(message: str) -> u32 needs { Page } {
+    Page.tell(1, std.bytes.of_str(message))
+    1
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } {
+        try {
+            if std.sys.Env.arg(0) is .Some(name) {
+                let scene: Scene = match name { "particles" => .Particles, "growth" => .Growth, "metal" => .Metal, _ => return failed("usage: bgpu-demo [particles|growth|metal FRAMES FILE.rgba]") }
+                let frames = std.sys.Env.arg(1) ?? "1"
+                let n = try { frames.parse_u64()? } catch { _ => return failed("$frames is not a number of frames") }
+                std.sys.Fs.write(std.sys.Env.arg(2) ?? "$name.rgba", without_window(scene, n)?)?
+            } else { in_window(1280, 720, { name => std.sys.Stdio.eprintln("GPU: $name") })? }
+            0
+        } catch {
+            bgpu.Error { message, .. } => failed(message)
+            bgpu_window.Error { message } => failed(message)
+            std.sys.IoError { .. } => failed("the file could not be written")
+        }
+    } }
+}
+priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    1
+}
+
+/// Draws until the window closes or Escape is pressed. `tell` hears the name of the GPU once it draws.
+priv fn in_window(width: u32, height: u32, tell: (str) -> ()) needs { Draw, bgpu_window.System, std.sys.Env, std.sys.Clock } fails { bgpu.Error, bgpu_window.Error } {
+    let window = bgpu_window.Window.open(title: "bgpu demo", width: width, height: height)?
+    defer window.close()
+    let instance = bgpu.Instance.from_env(window.handle().display)
+    defer instance.close()
+    let surface = instance.create_surface(window.handle())?
+    defer surface.close()
+    let adapter = instance.request_adapter(compatible_surface: .Some(surface), power_preference: .HighPerformance)?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+
+    let (w, h) = window.size()
+    let .Some(config) = surface.get_default_config(adapter, w, h) else { fail bgpu_window.Error { message: "this GPU cannot show anything in the window" } }
+    // The last shader already gives the colors as a screen wants them.
+    let format = config.format.remove_srgb_suffix()
+    config.view_formats = [format]
+    surface.configure(device, config)
+    let stage = Stage.new(device, format, config.width, config.height)
+    let settings = Settings {}
+    let pointer = Pointer {}
+    let info = adapter.get_info()
+    tell(if info.name.is_empty() { info.driver.clone() } else { info.name.clone() })
+
+    let before = std.sys.Clock.now()
+    while window.is_open() {
+        while window.next_event() is .Some(e) {
+            match e {
+                .Resized { width, height } => {
+                    config.width = std.num.max(width, 1)
+                    config.height = std.num.max(height, 1)
+                    surface.configure(device, config)
+                    stage.resize(device, config.width, config.height)
+                }
+                .Key { key, pressed } => {
+                    if pressed && key is .Escape { return }
+                    if pressed { settings.press(key) }
+                }
+                .MouseMoved { x, y } => {
+                    let half = config.height.to_f32() / 2.0
+                    pointer.x = (x - config.width.to_f32() / 2.0) / half
+                    pointer.y = 1.0 - y / half
+                    pointer.near = 1.0
+                }
+                .MouseButton { pressed, .. } => {
+                    pointer.pressed = pressed
+                    pointer.near = 1.0
+                }
+                _ => (),
+            }
+        }
+        let frame = try { surface.get_current_texture(device)? } catch { why => {
+            if why is .Lost | .Validation { fail bgpu_window.Error { message: "there is no frame: $why" } }
+            if why is .Outdated { surface.configure(device, config) }
+            continue
+        } }
+        let now = std.sys.Clock.now()
+        let seconds = (now - before).to_f32() / 1_000_000_000.0
+        before = now
+        if !pointer.pressed { pointer.near = std.num.max(pointer.near - seconds * 0.8, 0.0) }
+        stage.render(device, device.create_view(frame.texture(), .{ format: .Some(format) }), settings, pointer, seconds)
+        frame.present(surface, device)
+    }
+}
+
+/// Draws some frames at 60 a second, as the scene sees it, and gives the pixels of the last.
+priv fn without_window(scene: Scene, frames: u64) -> Vec<u8> needs { Draw } fails { bgpu.Error } {
+    let (width, height) = (1280u32, 720u32)
+    let instance = bgpu.Instance.new()
+    defer instance.close()
+    let adapter = instance.request_adapter()?
+    defer adapter.close()
+    let device = adapter.request_device()?
+    defer device.close()
+    let texture = device.create_texture(size: .{ width: width, height: height }, format: .Rgba8Unorm, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.COPY_SRC)
+    let stage = Stage.new(device, .Rgba8Unorm, width, height)
+    for _ in 0..frames { stage.render(device, device.create_view(texture), Settings { scene }, Pointer {}, 1.0 / 60.0) }
+    let row = width * 4
+    let pixels = device.create_buffer(size: (row * height).to_u64(), usage: bgpu_types.BufferUsages.COPY_DST | bgpu_types.BufferUsages.MAP_READ)
+    let encoder = device.create_command_encoder()
+    encoder.copy_texture_to_buffer(.{ texture: texture }, .{ buffer: pixels, layout: .{ bytes_per_row: .Some(row) } }, texture.size())
+    let _ = device.submit([encoder.finish()])
+    device.read_buffer(pixels)?
+}

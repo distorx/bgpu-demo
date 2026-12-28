@@ -1,0 +1,152 @@
+/// The particles: a compute shader pulls each to its place in a figure, and each is drawn as a soft dot of light.
+namespace demo
+
+/// The camera, shared by the shader that moves them and the one that draws them.
+priv const CAMERA: str = "
+const AWAY = 3.9;
+const ZOOM = 2.1;
+// The figure sits a little high, clear of the controls.
+const LIFT = 0.16;
+fn yaw() -> f32 { return frame.time * 0.22; }
+fn to_eye(p: vec3f) -> vec3f {
+  let a = turn(p.xz, yaw());
+  let b = turn(vec2f(p.y, a.y), 0.42);
+  return vec3f(a.x, b.x, b.y);
+}
+fn from_eye(p: vec3f) -> vec3f {
+  let b = turn(p.yz, -0.42);
+  let a = turn(vec2f(p.x, b.y), -yaw());
+  return vec3f(a.x, b.x, a.y);
+}
+// Narrow screens step back so that the figure fits.
+fn away() -> f32 { return AWAY * max(1.0, 1.25 / aspect()); }
+"
+
+const MOVE: str = "
+struct Particle { at: vec4f, speed: vec4f }
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+
+fn sphere(a: f32, b: f32) -> vec3f {
+  let y = 1.0 - 2.0 * a;
+  let r = sqrt(max(0.0, 1.0 - y * y));
+  return vec3f(r * cos(b * 2.0 * PI), y, r * sin(b * 2.0 * PI));
+}
+
+fn knot(t: f32) -> vec3f {
+  let r = 0.72 + 0.28 * cos(3.0 * t);
+  return vec3f(r * cos(2.0 * t), 0.42 * sin(3.0 * t), r * sin(2.0 * t));
+}
+
+// Where a particle belongs. a, b and c are its own random numbers.
+fn place(shape: u32, a: f32, b: f32, c: f32) -> vec3f {
+  switch shape {
+    case 0u: { // a galaxy with four arms and a bright heart
+      if (c > 0.86) { let r = pow(fract(c * 91.0), 2.2) * 0.42; let s = sphere(a, b); return vec3f(s.x, s.y * 0.62, s.z) * r; }
+      let r = pow(a, 0.62) * 1.55;
+      let arm = floor(b * 4.0) * PI * 0.5;
+      let spread = (fract(b * 4.0) - 0.5) * (0.55 + 0.5 * a) + (c - 0.5) * 0.35;
+      let angle = arm + r * 3.1 - frame.time * 0.25 / (0.35 + r) + spread;
+      let thick = 0.24 * exp(-r * 2.6) + 0.018;
+      return vec3f(r * cos(angle), (c - 0.5) * 2.0 * thick, r * sin(angle));
+    }
+    case 1u: { // a ball whose skin breathes
+      let p = sphere(a, b);
+      let w = sin(p.x * 5.0 + frame.time) * sin(p.y * 6.0 - frame.time * 0.8) * sin(p.z * 5.0 + frame.time * 0.6);
+      return p * (0.98 + 0.2 * w + 0.03 * c);
+    }
+    case 2u: { // a knot
+      let t = a * 2.0 * PI;
+      let on = knot(t);
+      let ahead = normalize(knot(t + 0.01) - on);
+      let side = normalize(cross(ahead, vec3f(0.0, 1.0, 0.0)));
+      let up = cross(side, ahead);
+      let q = b * 2.0 * PI + t * 6.0;
+      return (on + (side * cos(q) + up * sin(q)) * 0.17 * (0.9 + 0.1 * c)) * 1.12;
+    }
+    case 3u: { // a sea
+      let p = vec2f(a * 2.0 - 1.0, b * 2.0 - 1.0) * 1.7;
+      let h = sin(p.x * 3.1 + frame.time * 1.3) * 0.16 + sin(p.y * 4.3 - frame.time) * 0.12 + sin((p.x + p.y) * 6.0 + frame.time * 1.9) * 0.05;
+      return vec3f(p.x, h + (c - 0.5) * 0.02, p.y);
+    }
+    default: { // two strands and the rungs between them
+      let y = a * 2.0 - 1.0;
+      let q = y * 5.6;
+      if (c < 0.24) {
+        let rung = (floor(a * 26.0) + 0.5) / 13.0 - 1.0;
+        let e = rung * 5.6;
+        return vec3f(cos(e) * (b * 2.0 - 1.0) * 0.55, rung * 1.25, sin(e) * (b * 2.0 - 1.0) * 0.55);
+      }
+      let strand = select(0.0, PI, c > 0.62);
+      let o = sphere(fract(b * 7.0), b) * 0.075;
+      return vec3f(cos(q + strand) * 0.55, y * 1.25, sin(q + strand) * 0.55) + o;
+    }
+  }
+}
+
+@compute @workgroup_size(256) fn move_all(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= frame.count) { return; }
+  let a = unit(i * 3u + frame.seed);
+  let b = unit(i * 3u + 1u + frame.seed);
+  let c = unit(i * 3u + 2u + frame.seed);
+  var p = particles[i].at.xyz;
+  var v = particles[i].speed.xyz;
+  if (particles[i].at.w == 0.0) { p = sphere(b, c) * (2.5 + 2.0 * a); v = vec3f(0.0); }
+
+  let dt = frame.dt;
+  // They let go of the old figure one after another, so that a change runs through them like a wave.
+  let grip = smoothstep(0.0, 0.7, frame.morph - a * 0.7) * (9.0 + 8.0 * fract(c * 13.0));
+  var push = (place(frame.shape, a, b, c) - p) * grip;
+  // A slow wind keeps them alive.
+  let q = p * 2.3 + frame.time * 0.35;
+  push += vec3f(sin(q.y) + cos(q.z * 1.3), sin(q.z) + cos(q.x * 1.3), sin(q.x) + cos(q.y * 1.3)) * 0.22;
+
+  // The pointer reaches through the whole depth of the picture.
+  let e = to_eye(p);
+  let w = max(e.z + away(), 0.1);
+  let d = e.xy * ZOOM / w + vec2f(0.0, LIFT) - frame.mouse;
+  let reach = exp(-dot(d, d) * 9.0) * frame.near;
+  let out = d / (length(d) + 0.02);
+  let whirl = vec3f(-out.y, out.x, 0.0) * 26.0 - vec3f(out, 0.0) * 14.0;
+  push += from_eye(mix(vec3f(out, -0.25) * 30.0, whirl, frame.pressed)) * reach;
+
+  v = (v + push * dt) * exp(-dt * 3.4);
+  p += v * dt;
+  particles[i].at = vec4f(p, 1.0);
+  particles[i].speed = vec4f(v, a);
+}
+"
+
+const DOTS: str = "
+struct Particle { at: vec4f, speed: vec4f }
+@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+struct Dot { @builtin(position) position: vec4f, @location(0) at: vec2f, @location(1) color: vec3f }
+
+@vertex fn vertex(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Dot {
+  let p = particles[i];
+  let e = to_eye(p.at.xyz);
+  let w = e.z + away();
+  let corner = vec2f(f32(v & 1u), f32((v >> 1u) & 1u)) * 2.0 - 1.0;
+  // Never less than a pixel and a bit, or they flicker.
+  let half = max(0.0062 / w, 1.25 / frame.size.y) * (0.7 + 0.8 * p.speed.w);
+  let at = e.xy * ZOOM / w + vec2f(0.0, LIFT) + corner * half * 2.0;
+  let quick = length(p.speed.xyz);
+  let hue = 0.92 + 0.30 * length(p.at.xyz) + 0.17 * f32(frame.shape) + quick * 0.10;
+  // As much light in all, however many there are and however large the picture is.
+  let share = 262144.0 / f32(frame.count) * (frame.size.y * frame.size.y) / 810000.0;
+  let light = clamp(0.055 * share, 0.012, 0.6) * (0.6 + 0.9 * quick) / (w * w) * 9.0;
+  var out: Dot;
+  out.position = select(vec4f(at.x / aspect(), at.y, 0.5, 1.0), vec4f(2.0, 2.0, 2.0, 1.0), w < 0.15);
+  out.at = corner;
+  out.color = mix(palette(hue), vec3f(1.0), 0.18) * light;
+  return out;
+}
+@fragment fn fragment(in: Dot) -> @location(0) vec4f {
+  let r = dot(in.at, in.at);
+  if (r > 1.0) { discard; }
+  return vec4f(in.color * (1.0 - r) * (1.0 - r), 1.0);
+}
+"
+
+fn move_shader() -> str { "$SHARED$CAMERA$MOVE" }
+fn dots_shader() -> str { "$SHARED$CAMERA$DOTS" }

@@ -1,0 +1,2 @@
+/// bgpu-demo: three GPU scenes written in Blood, for the browser and the desktop.
+Workspace { members: ["app", "web", "vendor/bgpu/pkg/*"] }

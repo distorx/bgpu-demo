@@ -1,0 +1,66 @@
+/// What the person has chosen. Every choice is a key, so the page's buttons and the desktop window work the same way.
+namespace demo
+
+@derive(Copy, Eq, Show) pub enum Scene { Particles, Growth, Metal }
+
+/// `shape` is the figure the particles make, from 0 to 4.
+@derive(Copy, Eq) pub struct Settings { pub scene: Scene = .Particles, pub shape: u32 = 0, pub count: u32 = 262_144, pub paused: bool = false, pub restarts: u32 = 0 }
+
+/// The most particles there can be. The buffer is made for this many.
+pub const MOST: u32 = 1_048_576
+
+/// Digits choose the scene, the home row the shape, the row below the number of particles.
+pub fn Settings.press(mut s: Settings, key: bgpu_window.Key) {
+    match key {
+        .Space => s.paused = !s.paused,
+        .Char(c) => match c {
+            '1' => s.scene = .Particles,
+            '2' => s.scene = .Growth,
+            '3' => s.scene = .Metal,
+            'A' => s.shape = 0,
+            'S' => s.shape = 1,
+            'D' => s.shape = 2,
+            'F' => s.shape = 3,
+            'G' => s.shape = 4,
+            'Z' => s.count = 65_536,
+            'X' => s.count = 262_144,
+            'C' => s.count = 524_288,
+            'V' => s.count = MOST,
+            'R' => s.restarts += 1,
+            _ => (),
+        }
+        _ => (),
+    }
+}
+
+test "each key changes one thing" {
+    let s = Settings {}
+    s.press(.Char('2'))
+    assert s.scene == .Growth
+    s.press(.Char('G'))
+    assert s.shape == 4
+    s.press(.Char('V'))
+    assert s.count == MOST
+    s.press(.Space)
+    assert s.paused
+    s.press(.Space)
+    s.press(.Char('R'))
+    assert s == Settings { scene: .Growth, shape: 4, count: MOST, restarts: 1 }
+}
+
+test "an unknown key changes nothing" {
+    let s = Settings {}
+    s.press(.Char('Q'))
+    s.press(.Tab)
+    assert s == Settings {}
+}
+
+test "every count fills whole workgroups" {
+    let keys: [u8; 4] = ['Z', 'X', 'C', 'V']
+    for key in keys {
+        let s = Settings {}
+        s.press(.Char(key))
+        assert s.count % 256 == 0
+        assert s.count <= MOST
+    }
+}

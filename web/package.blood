@@ -1,0 +1,14 @@
+/// The demo as a module of WebAssembly.
+Package {
+    name: "demo_web"
+    src: "."
+    entry: "demo_web.run"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "demo", allow_ffi: true, caps: [.Env, .Fs, .Clock, .Stdio] }
+    ]
+    caps: [.Env, .Fs, .Clock, .Stdio]
+    // What JavaScript gives is not there when this is linked.
+    ffi: Ffi { symbols: ["demo_run"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

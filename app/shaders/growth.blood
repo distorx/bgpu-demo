@@ -1,0 +1,75 @@
+/// The growth: two chemicals that feed on each other (Gray-Scott), lit as if they had height.
+namespace demo
+
+/// Cells across and down. As in [[GRID]].
+const GRID_W: u32 = 960
+const GRID_H: u32 = 540
+/// Steps in each frame. Even, so that the newest cells are always in the same buffer.
+const STEPS: u32 = 16
+
+priv const GRID: str = "
+const W = 960;
+const H = 540;
+// The grid covers the picture and what does not fit is cut off. Gives cells.
+fn cell_of(at: vec2f) -> vec2f {
+  let grid = vec2f(f32(W), f32(H));
+  let scale = min(grid.x / aspect(), grid.y);
+  return (at - 0.5) * vec2f(aspect(), 1.0) * scale + grid * 0.5;
+}
+"
+
+priv const STEP: str = "
+@group(0) @binding(1) var<storage, read> old: array<vec2f>;
+@group(0) @binding(2) var<storage, read_write> fresh: array<vec2f>;
+
+fn cell(x: i32, y: i32) -> vec2f { return old[((y + H) % H) * W + (x + W) % W]; }
+
+@compute @workgroup_size(16, 16) fn step_all(@builtin(global_invocation_id) id: vec3u) {
+  let x = i32(id.x); let y = i32(id.y);
+  if (x >= W || y >= H) { return; }
+  let c = cell(x, y);
+  let around = (cell(x - 1, y) + cell(x + 1, y) + cell(x, y - 1) + cell(x, y + 1)) * 0.2
+    + (cell(x - 1, y - 1) + cell(x + 1, y - 1) + cell(x - 1, y + 1) + cell(x + 1, y + 1)) * 0.05 - c;
+  // The recipe changes over the picture: spots in one place, mazes in another.
+  let p = vec2f(f32(x), f32(y));
+  let z = 0.5 + 0.5 * sin(p.x * 0.0065 + frame.time * 0.05) * cos(p.y * 0.0085 - frame.time * 0.04);
+  let feed = mix(0.030, 0.050, z);
+  let kill = mix(0.0600, 0.0635, z);
+  let eaten = c.x * c.y * c.y;
+  var n = c + vec2f(around.x - eaten + feed * (1.0 - c.x), around.y * 0.5 + eaten - (feed + kill) * c.y);
+  // The pointer plants, and wipes clean while pressed.
+  let m = cell_of(vec2f(frame.mouse.x / aspect(), -frame.mouse.y) * 0.5 + 0.5);
+  let d = distance(p, m);
+  if (frame.pressed > 0.5) { if (d < 42.0) { n = mix(n, vec2f(1.0, 0.0), 0.25); } }
+  else if (d < 7.0 && frame.near > 0.5) { n.y = max(n.y, 0.5); }
+  // A seed now and then, so that it never dies out.
+  let beat = u32(frame.time * 1.5) + frame.seed;
+  if (distance(p, vec2f(unit(beat) * f32(W), unit(beat + 77u) * f32(H))) < 4.0) { n.y = max(n.y, 0.45); }
+  fresh[y * W + x] = clamp(n, vec2f(0.0), vec2f(1.0));
+}
+"
+
+priv const SHOW: str = "
+@group(0) @binding(1) var<storage, read> cells: array<vec2f>;
+fn height(x: i32, y: i32) -> f32 { return cells[clamp(y, 0, H - 1) * W + clamp(x, 0, W - 1)].y; }
+fn smooth_height(p: vec2f) -> f32 {
+  let q = p - 0.5; let i = vec2i(floor(q)); let f = fract(q); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(height(i.x, i.y), height(i.x + 1, i.y), u.x), mix(height(i.x, i.y + 1), height(i.x + 1, i.y + 1), u.x), u.y);
+}
+@fragment fn fragment(in: Cover) -> @location(0) vec4f {
+  let p = cell_of(in.at);
+  let h = smooth_height(p);
+  let slope = vec2f(smooth_height(p + vec2f(1.0, 0.0)) - smooth_height(p - vec2f(1.0, 0.0)), smooth_height(p + vec2f(0.0, 1.0)) - smooth_height(p - vec2f(0.0, 1.0)));
+  let normal = normalize(vec3f(-slope * 5.0, 1.0));
+  let sun = normalize(vec3f(-0.5, -0.65, 0.6));
+  let shine = pow(max(dot(normal, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), 60.0);
+  let body = smoothstep(0.08, 0.32, h);
+  let tint = palette(0.92 + h * 0.9 + p.x * 0.00035 + p.y * 0.0004);
+  var color = mix(vec3f(0.006, 0.010, 0.03), tint * (0.12 + 0.75 * max(dot(normal, sun), 0.0)), body);
+  color += shine * body * vec3f(1.6, 1.5, 1.4) + tint * smoothstep(0.02, 0.12, h) * (1.0 - body) * 0.35;
+  return vec4f(color, 1.0);
+}
+"
+
+fn step_shader() -> str { "$SHARED$GRID$STEP" }
+fn show_shader() -> str { "$SHARED$COVER$GRID$SHOW" }

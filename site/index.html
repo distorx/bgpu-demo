@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>bgpu demo</title>
+<meta name="description" content="Three GPU scenes written in Blood with bgpu.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage"><p id="message" role="status">Starting the GPU…</p></main>
+<header>
+  <h1>bgpu demo</h1>
+  <p><strong id="fps">–</strong> frames a second</p>
+  <p id="gpu"></p>
+  <p id="hint"></p>
+</header>
+<section id="panel" aria-label="Controls" hidden>
+  <div class="row" role="group" aria-label="Scene" data-group="scene">
+    <button data-key="1" aria-pressed="true">Particles</button>
+    <button data-key="2">Growth</button>
+    <button data-key="3">Metal</button>
+  </div>
+  <div class="row" role="group" aria-label="Shape" data-group="shape" data-only="1">
+    <button data-key="a" aria-pressed="true">Galaxy</button>
+    <button data-key="s">Ball</button>
+    <button data-key="d">Knot</button>
+    <button data-key="f">Sea</button>
+    <button data-key="g">DNA</button>
+  </div>
+  <div class="row" role="group" aria-label="Number of particles" data-group="count" data-only="1">
+    <button data-key="z">65 thousand</button>
+    <button data-key="x" aria-pressed="true">262 thousand</button>
+    <button data-key="c">524 thousand</button>
+    <button data-key="v">1 million</button>
+  </div>
+  <div class="row">
+    <button data-key=" " id="pause">Pause</button>
+    <button data-key="r" id="restart">Start over</button>
+    <button id="hide">Hide controls</button>
+  </div>
+</section>
+<button id="more" hidden>Show controls</button>
+<script type="module" src="app.js"></script>
+</body>
+</html>

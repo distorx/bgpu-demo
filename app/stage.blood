@@ -1,0 +1,221 @@
+/// Everything that is on the GPU, and one frame of it.
+namespace demo
+
+pub bundle Draw = { bgpu.Gpu, std.Log }
+
+/// The light of a scene, which can be brighter than a screen.
+priv const LIGHT: bgpu_types.TextureFormat = .Rgba16Float
+
+/// The pointer, in the units of the shaders. `near` is 1 while it moves and fades afterwards.
+@derive(Copy) pub struct Pointer { pub x: f32 = 0.0, pub y: f32 = 0.0, pub near: f32 = 0.0, pub pressed: bool = false }
+
+pub struct Stage {
+    priv format: bgpu_types.TextureFormat
+    priv width: u32
+    priv height: u32
+    priv frame: bgpu.Buffer
+    priv sampler: bgpu.Sampler
+    priv particles: bgpu.Buffer
+    priv cells: [bgpu.Buffer; 2]
+    priv move_: bgpu.ComputePipeline
+    priv dots: bgpu.RenderPipeline
+    priv step: bgpu.ComputePipeline
+    priv show: bgpu.RenderPipeline
+    priv metal: bgpu.RenderPipeline
+    priv bright: bgpu.RenderPipeline
+    priv across: bgpu.RenderPipeline
+    priv down: bgpu.RenderPipeline
+    priv finish: bgpu.RenderPipeline
+    priv groups: Groups
+    priv screens: Screens
+    priv time: f32 = 0.0
+    priv morph: f32 = 0.0
+    priv last: Settings = Settings {}
+}
+
+/// What the scenes read and write. These last as long as the stage.
+@derive(Copy) priv struct Groups { move_: bgpu.BindGroup, dots: bgpu.BindGroup, steps: [bgpu.BindGroup; 2], show: bgpu.BindGroup, metal: bgpu.BindGroup }
+
+/// What goes with the size of the picture. The two small ones are a quarter as wide and high.
+@derive(Copy) priv struct Screens {
+    textures: [bgpu.Texture; 3]
+    views: [bgpu.TextureView; 3]
+    bright: bgpu.BindGroup
+    across: bgpu.BindGroup
+    down: bgpu.BindGroup
+    finish: bgpu.BindGroup
+}
+
+pub fn Stage.new(d: bgpu.Device, format: bgpu_types.TextureFormat, width: u32, height: u32) -> Stage needs { Draw } {
+    let usage = bgpu_types.BufferUsages.STORAGE | bgpu_types.BufferUsages.COPY_DST
+    let frame = d.create_buffer(label: "frame", size: 48, usage: bgpu_types.BufferUsages.UNIFORM | bgpu_types.BufferUsages.COPY_DST)
+    let particles = d.create_buffer(label: "particles", size: MOST.to_u64() * 32, usage: usage)
+    let size = GRID_W.to_u64() * GRID_H.to_u64() * 8
+    let cells = [d.create_buffer(label: "cells 0", size: size, usage: usage), d.create_buffer(label: "cells 1", size: size, usage: usage)]
+    let sampler = d.create_sampler(mag_filter: .Linear, min_filter: .Linear)
+
+    let move_ = d.create_compute_pipeline(label: "move", module: d.create_shader_module(source: .Wgsl(move_shader())))
+    let step = d.create_compute_pipeline(label: "step", module: d.create_shader_module(source: .Wgsl(step_shader())))
+    let dots = picture_pipeline(d, dots_shader(), "fragment", LIGHT, true)
+    let show = picture_pipeline(d, show_shader(), "fragment", LIGHT, false)
+    let metal = picture_pipeline(d, metal_shader(), "fragment", LIGHT, false)
+    let bright = picture_pipeline(d, bright_shader(), "fragment", LIGHT, false)
+    let across = picture_pipeline(d, blur_shader(), "across", LIGHT, false)
+    let down = picture_pipeline(d, blur_shader(), "down", LIGHT, false)
+    let finish = picture_pipeline(d, finish_shader(), "fragment", format, false)
+
+    let f = frame.as_entire_binding()
+    let (c0, c1) = (cells[0].as_entire_binding(), cells[1].as_entire_binding())
+    let groups = Groups {
+        move_: group(d, d.get_bind_group_layout(move_, 0), [f, particles.as_entire_binding()]),
+        dots: group(d, d.get_bind_group_layout(dots, 0), [f, particles.as_entire_binding()]),
+        steps: [group(d, d.get_bind_group_layout(step, 0), [f, c0, c1]), group(d, d.get_bind_group_layout(step, 0), [f, c1, c0])],
+        show: group(d, d.get_bind_group_layout(show, 0), [f, c0]),
+        metal: group(d, d.get_bind_group_layout(metal, 0), [f]),
+    }
+    let screens = make_screens(d, width, height, frame, sampler, bright, across, down, finish)
+    let s = Stage { format, width, height, frame, sampler, particles, cells, move_, dots, step, show, metal, bright, across, down, finish, groups, screens }
+    s.plant(d)
+    s
+}
+
+/// A pipeline that draws light, over what is there if `adds`. Dots are strips of two triangles.
+priv fn picture_pipeline(d: bgpu.Device, shader: str, entry: str, format: bgpu_types.TextureFormat, adds: bool) -> bgpu.RenderPipeline needs { Draw } {
+    let module = d.create_shader_module(source: .Wgsl(shader))
+    let blend: Option<bgpu_types.BlendState> = if adds { .Some(bgpu_types.BlendState.ADDITIVE) } else { .None }
+    d.create_render_pipeline(
+        vertex: .{ module: module },
+        fragment: .Some(.{ module: module, entry_point: entry.clone(), targets: [.Some(.{ format: format, blend: blend })] }),
+        primitive: .{ topology: if adds { .TriangleStrip } else { .TriangleList } },
+    )
+}
+
+/// Binds each resource at its place in the list, counted from `first`. A shader that needs nothing of the frame starts at 1.
+priv fn group(d: bgpu.Device, layout: bgpu.BindGroupLayout, resources: [bgpu.BindingResource], first: u32 = 0) -> bgpu.BindGroup needs { Draw } {
+    let entries: Vec<bgpu.BindGroupEntry> = []
+    for r in resources { entries.push(.{ binding: first + entries.len().to_u32(), resource: r }) }
+    d.create_bind_group(layout: layout, entries: entries)
+}
+
+priv fn make_screens(d: bgpu.Device, width: u32, height: u32, frame: bgpu.Buffer, sampler: bgpu.Sampler, bright: bgpu.RenderPipeline, across: bgpu.RenderPipeline, down: bgpu.RenderPipeline, finish: bgpu.RenderPipeline) -> Screens needs { Draw } {
+    let (w, h) = (std.num.max(width / 4, 1), std.num.max(height / 4, 1))
+    let textures = [screen(d, width, height), screen(d, w, h), screen(d, w, h)]
+    let views = [d.create_view(textures[0]), d.create_view(textures[1]), d.create_view(textures[2])]
+    let f = frame.as_entire_binding()
+    let s: bgpu.BindingResource = .Sampler(sampler)
+    Screens {
+        textures, views,
+        bright: group(d, d.get_bind_group_layout(bright, 0), [f, .TextureView(views[0]), s]),
+        across: group(d, d.get_bind_group_layout(across, 0), [.TextureView(views[1]), s], 1),
+        down: group(d, d.get_bind_group_layout(down, 0), [.TextureView(views[2]), s], 1),
+        finish: group(d, d.get_bind_group_layout(finish, 0), [.TextureView(views[0]), s, .TextureView(views[1])], 1),
+    }
+}
+
+priv fn screen(d: bgpu.Device, width: u32, height: u32) -> bgpu.Texture needs { Draw } {
+    d.create_texture(size: .{ width: width, height: height }, format: LIGHT, usage: bgpu_types.TextureUsages.RENDER_ATTACHMENT | bgpu_types.TextureUsages.TEXTURE_BINDING)
+}
+
+/// Fits the picture to a new size.
+pub fn Stage.resize(mut s: Stage, d: bgpu.Device, width: u32, height: u32) needs { Draw } {
+    if width == s.width && height == s.height { return }
+    let old = s.screens
+    s.width = width
+    s.height = height
+    s.screens = make_screens(d, width, height, s.frame, s.sampler, s.bright, s.across, s.down, s.finish)
+    for g in [old.bright, old.across, old.down, old.finish] { d.drop(g) }
+    for v in old.views { d.drop(v) }
+    for t in old.textures { d.destroy(t) }
+}
+
+/// Clean cells everywhere, with a few drops of the second chemical.
+priv fn Stage.plant(s: Stage, d: bgpu.Device) needs { Draw } {
+    let start: Vec<f32> = Vec.filled(GRID_W.to_u64() * GRID_H.to_u64() * 2, 0.0f32)
+    let i = 0u64
+    while i < start.len() { start[i] = 1.0; i += 2 }
+    let n = 0u64
+    while n < 150 {
+        // Spread evenly without a pattern that shows.
+        let x = (n * 6_180_339 % 10_000_000) * GRID_W.to_u64() / 10_000_000
+        let y = (n * 7_548_776 % 10_000_000) * GRID_H.to_u64() / 10_000_000
+        for dy in 0u64..8 { for dx in 0u64..8 {
+            let at = ((y + dy) % GRID_H.to_u64()) * GRID_W.to_u64() + (x + dx) % GRID_W.to_u64()
+            start[at * 2] = 0.5
+            start[at * 2 + 1] = 0.5
+        } }
+        n += 1
+    }
+    let bytes = bgpu.bytes_of(start)
+    d.write_buffer(s.cells[0], 0, bytes)
+    d.write_buffer(s.cells[1], 0, bytes)
+}
+
+/// Moves the scene on by `seconds` and draws it.
+pub fn Stage.render(mut s: Stage, d: bgpu.Device, to: bgpu.TextureView, how: Settings, pointer: Pointer, seconds: f32) needs { Draw } {
+    // After a pause or a slow frame it goes on calmly instead of jumping.
+    let dt = if how.paused { 0.0 } else { std.num.min(seconds, 0.033) }
+    s.time += dt
+    s.morph = if how.shape != s.last.shape || how.restarts != s.last.restarts { 0.0 } else { s.morph + dt }
+    let is_new = how.restarts != s.last.restarts
+    s.last = how
+    if is_new { s.plant(d) }
+
+    let floats = bgpu.bytes_of([s.width.to_f32(), s.height.to_f32(), pointer.x, pointer.y, s.time, dt, if pointer.pressed { 1.0f32 } else { 0.0 }, pointer.near])
+    d.write_buffer(s.frame, 0, floats)
+    d.write_buffer(s.frame, 32, bgpu.bytes_of([how.shape, how.count, how.restarts * 7919]))
+    d.write_buffer(s.frame, 44, bgpu.bytes_of([s.morph]))
+
+    let encoder = d.create_command_encoder()
+    if is_new { encoder.clear_buffer(s.particles) }
+    if !how.paused && how.scene != .Metal {
+        let pass = encoder.begin_compute_pass()
+        if how.scene == .Particles {
+            pass.set_pipeline(s.move_)
+            pass.set_bind_group(0, s.groups.move_)
+            pass.dispatch_workgroups(how.count / 256)
+        } else {
+            pass.set_pipeline(s.step)
+            for i in 0u64..STEPS.to_u64() {
+                pass.set_bind_group(0, s.groups.steps[i % 2])
+                pass.dispatch_workgroups((GRID_W + 15) / 16, (GRID_H + 15) / 16)
+            }
+        }
+        pass.end(mut encoder)
+    }
+
+    let black = bgpu_types.Color { r: 0.004, g: 0.005, b: 0.014, a: 1.0 }
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: s.screens.views[0], ops: .{ load: .Clear(black) } })])
+    match how.scene {
+        .Particles => {
+            pass.set_pipeline(s.dots)
+            pass.set_bind_group(0, s.groups.dots)
+            pass.draw(0..4, 0..how.count.to_u64())
+        }
+        .Growth => {
+            pass.set_pipeline(s.show)
+            pass.set_bind_group(0, s.groups.show)
+            pass.draw(0..3)
+        }
+        .Metal => {
+            pass.set_pipeline(s.metal)
+            pass.set_bind_group(0, s.groups.metal)
+            pass.draw(0..3)
+        }
+    }
+    pass.end(mut encoder)
+
+    cover(mut encoder, s.screens.views[1], s.bright, s.screens.bright)
+    cover(mut encoder, s.screens.views[2], s.across, s.screens.across)
+    cover(mut encoder, s.screens.views[1], s.down, s.screens.down)
+    cover(mut encoder, to, s.finish, s.screens.finish)
+    let _ = d.submit([encoder.finish()])
+}
+
+/// Draws one pipeline over all of a texture.
+priv fn cover(mut encoder: bgpu.CommandEncoder, to: bgpu.TextureView, p: bgpu.RenderPipeline, g: bgpu.BindGroup) needs { Draw } {
+    let pass = encoder.begin_render_pass(color_attachments: [.Some(.{ view: to, ops: .{ load: .Clear(bgpu_types.Color.BLACK) } })])
+    pass.set_pipeline(p)
+    pass.set_bind_group(0, g)
+    pass.draw(0..3)
+    pass.end(mut encoder)
+}

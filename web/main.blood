@@ -1,0 +1,6 @@
+/// Starts the demo from JavaScript.
+namespace demo_web
+
+@export("demo_run") pub fn run(width: u32, height: u32) -> u32 {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null, demo.Page } { demo.in_page(width, height) } }
+}
