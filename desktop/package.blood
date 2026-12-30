@@ -1,0 +1,13 @@
+/// The demo as a program for the desktop.
+Package {
+    name: "demo-desktop"
+    src: "."
+    entry: "demo_desktop.main"
+    deps: [
+        Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
+        Dep { name: "demo", allow_ffi: true, caps: [.Stdio, .Env, .Fs, .Clock] }
+    ]
+    caps: [.Stdio, .Env, .Fs, .Clock]
+    ffi: Ffi {}
+}

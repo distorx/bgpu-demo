@@ -1,4 +1,4 @@
-/// The two ways to start: `main` on the desktop and `in_page` in a browser.
+/// The two ways to start: `run_desktop` on the desktop and `in_page` in a browser.
 ///
 /// - `bgpu-demo` opens a window.
 /// - `bgpu-demo particles|growth|metal FRAMES FILE.rgba` draws without a window and writes the last frame, 1280 x 720, 4 bytes a pixel.
@@ -34,22 +34,21 @@ priv fn page_failed(message: str) -> u32 needs { Page } {
     1
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } {
-        try {
-            if std.sys.Env.arg(0) is .Some(name) {
-                let scene: Scene = match name { "particles" => .Particles, "growth" => .Growth, "metal" => .Metal, _ => return failed("usage: bgpu-demo [particles|growth|metal FRAMES FILE.rgba]") }
-                let frames = std.sys.Env.arg(1) ?? "1"
-                let n = try { frames.parse_u64()? } catch { _ => return failed("$frames is not a number of frames") }
-                std.sys.Fs.write(std.sys.Env.arg(2) ?? "$name.rgba", without_window(scene, n)?)?
-            } else { in_window(1280, 720, { name => std.sys.Stdio.eprintln("GPU: $name") })? }
-            0
-        } catch {
-            bgpu.Error { message, .. } => failed(message)
-            bgpu_window.Error { message } => failed(message)
-            std.sys.IoError { .. } => failed("the file could not be written")
-        }
-    } }
+/// Runs what the command line asks for. The `desktop` folder starts it.
+pub fn run_desktop() -> u8 needs { Draw, bgpu_window.System, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    try {
+        if std.sys.Env.arg(0) is .Some(name) {
+            let scene: Scene = match name { "particles" => .Particles, "growth" => .Growth, "metal" => .Metal, _ => return failed("usage: bgpu-demo [particles|growth|metal FRAMES FILE.rgba]") }
+            let frames = std.sys.Env.arg(1) ?? "1"
+            let n = try { frames.parse_u64()? } catch { _ => return failed("$frames is not a number of frames") }
+            std.sys.Fs.write(std.sys.Env.arg(2) ?? "$name.rgba", without_window(scene, n)?)?
+        } else { in_window(1280, 720, { name => std.sys.Stdio.eprintln("GPU: $name") })? }
+        0
+    } catch {
+        bgpu.Error { message, .. } => failed(message)
+        bgpu_window.Error { message } => failed(message)
+        std.sys.IoError { .. } => failed("the file could not be written")
+    }
 }
 priv fn failed(message: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(message)

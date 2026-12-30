@@ -1,0 +1,6 @@
+/// Starts the demo on the desktop.
+namespace demo_desktop
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    provide { std.Unsafe } { provide { bgpu.Gpu, bgpu_window.System, std.Log.Null } { demo.run_desktop() } }
+}
