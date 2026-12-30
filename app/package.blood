@@ -1,8 +1,7 @@
-/// The demo itself, and the desktop program. The `web` folder is what a page starts.
+/// The demo itself. The `desktop` folder is the program for the desktop, and `web` is what a page starts.
 Package {
     name: "demo"
     src: "."
-    entry: "demo.main"
     deps: [
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
         Dep { name: "bgpu_core", allow_ffi: true, caps: [.Env] }

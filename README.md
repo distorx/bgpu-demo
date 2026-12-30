@@ -26,7 +26,7 @@ programming or 3D math.
 8. [Ideas to try next](#8-ideas-to-try-next)
 
 > Blood is an early pre-alpha and changes between releases. This code was written and tested with
-> **Blood 0.0.25** and **bgpu 0.1.4** on 64-bit Linux with an AMD graphics card. Other systems and
+> **Blood 0.0.26** and **bgpu 0.1.5** on 64-bit Linux with an AMD graphics card. Other systems and
 > later versions may need changes.
 
 ## 1. Install and run it
@@ -35,7 +35,7 @@ programming or 3D math.
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.25
+sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
@@ -95,7 +95,7 @@ graphics card runs the shader for every pixel, many at the same time.
 Make a folder `tiny` inside `bgpu-demo`, and add it to the list in `workspace.blood`:
 
 ```blood
-Workspace { members: ["tiny", "app", "web", "vendor/bgpu/pkg/*"] }
+Workspace { members: ["tiny", "app", "desktop", "web", "vendor/bgpu/pkg/*"] }
 ```
 
 Create `tiny/package.blood`:
@@ -107,6 +107,7 @@ Package {
     entry: "tiny.main"
     deps: [
         Dep { name: "bgpu", allow_ffi: true, caps: [.Env] }
+        Dep { name: "bgpu_types", caps: [.Env] }
         Dep { name: "bgpu_window", allow_ffi: true, caps: [.Env] }
     ]
     caps: [.Stdio, .Env]
@@ -229,6 +230,7 @@ Press `Esc` to close it. Six words cover almost everything in that file, and the
 | [`app/settings.blood`](app/settings.blood) | What each key does |
 | [`app/stage.blood`](app/stage.blood) | Everything that lives on the graphics card, and the orders for one frame |
 | [`app/shaders/`](app/shaders) | The shaders, one file for each scene |
+| [`desktop/`](desktop) | The entry point for the desktop |
 | [`web/`](web) | The entry point for the browser |
 | [`site/`](site) | The page around the picture. Its buttons only press keys. |
 | [`vendor/bgpu`](https://github.com/Joseluk/bgpu) | bgpu itself, unchanged |
@@ -440,7 +442,7 @@ From easiest to hardest:
 | It is slow | Choose fewer particles. The page also lowers its sharpness by itself when it stays under 40 frames a second. |
 
 `blood guide` prints the language guide. bgpu has
-[its own examples](https://github.com/Joseluk/bgpu/tree/v0.1.4/pkg/bgpu-examples).
+[its own examples](https://github.com/Joseluk/bgpu/tree/v0.1.5/pkg/bgpu-examples).
 
 ## Known limits
 
