@@ -26,7 +26,7 @@ programming or 3D math.
 8. [Ideas to try next](#8-ideas-to-try-next)
 
 > Blood is an early pre-alpha and changes between releases. This code was written and tested with
-> **Blood 0.0.26** and **bgpu 0.1.5** on 64-bit Linux with an AMD graphics card. Other systems and
+> **Blood 0.0.28** and **bgpu 0.1.5** on 64-bit Linux with an AMD graphics card. Other systems and
 > later versions may need changes.
 
 ## 1. Install and run it
@@ -35,7 +35,7 @@ programming or 3D math.
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.26
+sh install.sh --version 0.0.28
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
