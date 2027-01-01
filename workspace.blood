@@ -1,2 +1,2 @@
 /// bgpu-demo: three GPU scenes written in Blood, for the browser and the desktop.
-Workspace { members: ["app", "desktop", "web", "vendor/bgpu/pkg/*"] }
+Workspace { members: ["app", "desktop", "web", "vendor/bgpu/pkg/bgpu", "vendor/bgpu/pkg/bgpu-core", "vendor/bgpu/pkg/bgpu-d3d12", "vendor/bgpu/pkg/bgpu-gl", "vendor/bgpu/pkg/bgpu-hal", "vendor/bgpu/pkg/bgpu-metal", "vendor/bgpu/pkg/bgpu-types", "vendor/bgpu/pkg/bgpu-vk", "vendor/bgpu/pkg/bgpu-window", "vendor/bgpu/pkg/bnaga"] }
